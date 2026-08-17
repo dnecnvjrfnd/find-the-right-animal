@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>🐶 Найди животных!</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  html, body { margin:0; height:100%; overflow:hidden; font-family:"Comic Sans MS","Chalkboard SE",sans-serif; background: linear-gradient(160deg,#fff9e6,#ffe0b2); }
+  body { touch-action: none; }
+
+  #startScreen {
+    position: fixed; top:0; left:0; width:100%; height:100%;
+    background: rgba(0,0,0,0.6); display:flex; align-items:center; justify-content:center; z-index:10000;
+  }
+  #startCard {
+    background:#fff; padding:35px 45px; border-radius:40px; text-align:center;
+    box-shadow:0 20px 40px rgba(0,0,0,0.3); border:5px solid #ffb74d; max-width:90%;
+  }
+  #startCard h2 { font-size:34px; color:#e65100; margin:0 0 8px 0; }
+  #startCard p { font-size:20px; color:#5d4037; margin-bottom:25px; }
+  #startBtn {
+    font-size:28px; padding:12px 40px; border-radius:50px; background:#ff9800; color:#fff;
+    border:none; cursor:pointer; box-shadow:0 6px 0 #cc7a00; font-family:inherit;
+  }
+  #startBtn:active { transform: translateY(4px); box-shadow:0 2px 0 #cc7a00; }
+
+  #game { display:flex; flex-direction:column; height:100vh; align-items:center; }
+
+  #topBar {
+    margin-top:10px; display:flex; align-items:center; gap:20px; background:rgba(255,255,255,0.85);
+    padding:8px 25px; border-radius:30px; box-shadow:0 4px 12px rgba(0,0,0,0.15); z-index:10;
+  }
+  #speakerBtn {
+    width:60px; height:60px; border-radius:50%; background:linear-gradient(145deg,#ffd54f,#ffb300);
+    border:4px solid #ff8f00; display:flex; align-items:center; justify-content:center; font-size:30px;
+    cursor:pointer; box-shadow:0 4px 10px rgba(0,0,0,0.2);
+  }
+  #progressText { font-size:26px; font-weight:bold; color:#e65100; }
+
+  #grid { flex:1; display:flex; align-items:center; justify-content:center; width:100%; padding:10px; }
+  .grid-container {
+    display:grid; grid-template-columns: repeat(6,1fr); gap:12px;
+    max-width:900px; width:100%; padding:10px;
+  }
+
+  .card {
+    aspect-ratio:1; background:#fff; border-radius:20px; border:4px solid #ffe0b2;
+    display:flex; align-items:center; justify-content:center; cursor:pointer;
+    box-shadow:0 5px 14px rgba(0,0,0,0.1); transition: transform 0.15s, border-color 0.2s;
+    font-size:48px; line-height:1; position:relative;
+  }
+  .card:hover { transform:scale(1.03); }
+  .card:active { transform:scale(0.95); }
+
+  .card.found { border-color:#4caf50; box-shadow:0 4px 16px rgba(76,175,80,0.3); opacity:0.7; }
+  .card.found::after {
+    content:'✓'; position:absolute; top:5px; right:5px; width:26px; height:26px;
+    background:#4caf50; border-radius:50%; color:#fff; font-size:14px; font-weight:bold;
+    display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.3);
+  }
+
+  @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-8px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-5px)} 80%{transform:translateX(5px)} }
+  .card.shake { animation:shake 0.4s; border-color:#f44336; }
+</style>
+</head>
+<body>
+
+<div id="startScreen">
+  <div id="startCard">
+    <h2>🐕 Найди животных!</h2>
+    <p>Слушай и находи!</p>
+    <button id="startBtn">Начать ▶</button>
+  </div>
+</div>
+
+<div id="game">
+  <div id="topBar">
+    <div id="speakerBtn">🔊</div>
+    <div id="progressText">0 / 4</div>
+  </div>
+  <div id="grid"><div class="grid-container" id="gridContainer"></div></div>
+</div>
+
+<script>
+(function(){
+  // ===== 配置 =====
+  // 按你要求：猫 🐈  狗 🐕  鱼 🐟  鸟 🦜
+  const ITEM_EMOJI = {
+    cat:'🐈', dog:'🐕', fish:'🐟', bird:'🦜',
+    car:'🚗', plane:'✈️', ship:'🚢', person:'🧍'
+  };
+  const ITEM_NAMES = {
+    cat:'猫', dog:'狗', fish:'鱼', bird:'鸟',
+    car:'汽车', plane:'飞机', ship:'船', person:'人'
+  };
+
+  // 目标顺序：狗→猫→鱼→鸟
+  const TARGETS = [
+    { type:'dog',  count:3, speech:'狗' },
+    { type:'cat',  count:4, speech:'猫' },
+    { type:'fish', count:5, speech:'鱼' },
+    { type:'bird', count:2, speech:'鸟' }
+  ];
+  // 其他补充：汽车、飞机、船、人各1，共4个
+  const OTHERS = [
+    { type:'car',    count:1 },
+    { type:'plane',  count:1 },
+    { type:'ship',   count:1 },
+    { type:'person', count:1 }
+  ];
+  // 总数：3+4+5+2=14，+4=18 ✅
+
+  // ===== 状态 =====
+  let started=false, gameOn=false, currentTargetIndex=0, foundCount=0, foundSet=new Set();
+  let audioCtx=null;
+
+  const gridContainer=document.getElementById('gridContainer');
+  const progressText=document.getElementById('progressText');
+  const startBtn=document.getElementById('startBtn');
+  const speakerBtn=document.getElementById('speakerBtn');
+
+  // ===== 音频 =====
+  function initAudio(){ if(!audioCtx){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC(); } if(audioCtx&&audioCtx.state==='suspended') audioCtx.resume(); }
+  function playTone(freq,delay,dur,type='sine',vol=0.25){ if(!audioCtx) return; const t=audioCtx.currentTime+delay; const o=audioCtx.createOscillator(); const g=audioCtx.createGain(); o.type=type; o.frequency.setValueAtTime(freq,t); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t+dur+0.05); }
+  function playWinSound(){ [523,659,784,1046,1318].forEach((f,i)=>playTone(f,i*0.12,0.3,'triangle',0.25)); }
+  function playErrorSound(){ playTone(220,0,0.2,'square',0.12); playTone(160,0.15,0.3,'square',0.12); }
+
+  function speak(text,onend){
+    if('speechSynthesis' in window){
+      window.speechSynthesis.cancel();
+      const u=new SpeechSynthesisUtterance(text);
+      u.lang='zh-CN'; u.rate=0.75; u.pitch=1.1; u.volume=1.0;
+      if(onend) u.onend=onend;
+      window.speechSynthesis.speak(u);
+    } else if(onend) setTimeout(onend,500);
+  }
+
+  // ===== 工具 =====
+  function shuffle(arr){ const a=arr.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+  function getCurrentTarget(){ return TARGETS[currentTargetIndex]; }
+
+  // ===== 构建网格 =====
+  function buildGrid(){
+    gridContainer.innerHTML='';
+    const items=[];
+    TARGETS.forEach(t=>{ for(let i=0;i<t.count;i++) items.push(t.type); });
+    OTHERS.forEach(o=>{ for(let i=0;i<o.count;i++) items.push(o.type); });
+    const shuffled=shuffle(items);
+    shuffled.forEach((type,index)=>{
+      const card=document.createElement('div');
+      card.className='card';
+      card.dataset.type=type;
+      card.dataset.index=index;
+      card.textContent=ITEM_EMOJI[type];
+      card.addEventListener('click',()=>handleClick(index,card));
+      gridContainer.appendChild(card);
+    });
+  }
+
+  // ===== 点击逻辑 =====
+  function handleClick(index, card){
+    if(!gameOn) return;
+    if(foundSet.has(index)) return;
+
+    const type=card.dataset.type;
+    const target=getCurrentTarget();
+
+    // 点击任何卡片都发音（点击该物体名称）
+    speak(ITEM_NAMES[type]);
+
+    if(type===target.type){
+      foundSet.add(index);
+      foundCount++;
+      card.classList.add('found');
+      playTone(880,0,0.1,'square',0.2);
+
+      if(foundCount>=target.count){
+        setTimeout(()=>{ playWinSound(); confetti(25); },200);
+
+        currentTargetIndex++;
+        foundCount=0;
+
+        if(currentTargetIndex>=TARGETS.length){
+          setTimeout(()=>{
+            playWinSound();
+            confetti(50);
+            speak('谢谢，再见！');
+          },1600);
+          progressText.textContent='🎉';
+        } else {
+          setTimeout(()=>{
+            progressText.textContent='0 / '+TARGETS[currentTargetIndex].count;
+            speak(TARGETS[currentTargetIndex].speech);
+          },1800);
+        }
+      } else {
+        progressText.textContent=foundCount+' / '+target.count;
+      }
+    } else {
+      playErrorSound();
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+      setTimeout(()=>card.classList.remove('shake'),400);
+    }
+  }
+
+  // ===== 喇叭重播 =====
+  speakerBtn.addEventListener('click',()=>{
+    if(!gameOn) return;
+    if(currentTargetIndex<TARGETS.length) speak(TARGETS[currentTargetIndex].speech);
+  });
+
+  // ===== 开始 =====
+  function startGame(){
+    if(started) return;
+    started=true;
+    initAudio();
+
+    startScreen.style.display='none';
+    gameOn=true;
+    currentTargetIndex=0;
+    foundCount=0;
+    foundSet.clear();
+    progressText.textContent='0 / '+TARGETS[0].count;
+
+    buildGrid();
+    setTimeout(()=>speak(TARGETS[0].speech),400);
+  }
+
+  startBtn.addEventListener('click', startGame);
+
+  // ===== 撒花 =====
+  function confetti(count){
+    const colors=['#ff0','#f00','#0f0','#00f','#f0f','#0ff','#ff9800','#4CAF50'];
+    const emojis=['🎉','⭐','✨','🐕','🐈','🐟','🦜'];
+    for(let i=0;i<count;i++){
+      const c=document.createElement('div');
+      c.style.position='fixed';
+      c.style.top='-10px';
+      c.style.left=Math.random()*100+'vw';
+      c.style.width=(8+Math.random()*10)+'px';
+      c.style.height=c.style.width;
+      c.style.background=colors[Math.floor(Math.random()*colors.length)];
+      c.style.borderRadius='3px';
+      c.style.zIndex='99999';
+      c.style.pointerEvents='none';
+      c.style.animation='confettiFall 3s ease-in forwards';
+      c.style.animationDelay=Math.random()*2+'s';
+      document.body.appendChild(c);
+      setTimeout(()=>c.remove(),5000);
+    }
+    const style=document.createElement('style');
+    style.textContent='@keyframes confettiFall{to{transform:translateY(110vh) rotate(720deg); opacity:0;}}';
+    document.head.appendChild(style);
+  }
+})();
+</script>
+</body>
+</html>
